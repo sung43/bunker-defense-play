@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bunker Defense</title>
+    <!-- 파비콘 미지정 시 브라우저 기본 /favicon.ico 요청(404) 방지 -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1318'/%3E%3Cpolygon points='32,6 55,19 55,45 32,58 9,45 9,19' fill='%231d2b36' stroke='%235ef2b6' stroke-width='3.5'/%3E%3Cpolygon points='32,16 46,24 46,40 32,48 18,40 18,24' fill='%2310222a' stroke='%234cc9f0' stroke-width='2.5'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%235ef2b6'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23e8fff6'/%3E%3C/svg%3E" />
+    <script type="module" crossorigin src="./assets/index-B2b_YFGx.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DFnWG8Zb.css">
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- UI 루트: 고해상도 자동 스케일 (src/ui/ViewScale.ts · --ui-scale) — 1280×720 기준 레이아웃을 transform: scale 로 화면에 꽉 채움 -->
+    <div id="ui-root">
+
+    <div id="hud" class="hud hidden">
+      <!-- 상단: 웨이브 · 골드/배속 -->
+      <div class="hud-top">
+        <div class="panel wave-panel">
+          <div class="label">WAVE</div>
+          <div class="value"><span id="hud-wave">0</span><span class="dim">/<span id="hud-wave-total">40</span></span></div>
+          <div class="wave-row">
+            <div class="sub" id="hud-timer">--</div>
+            <button id="btn-next-wave" class="btn small next-wave" data-tip="다음 웨이브 조기 호출 [N]&#10;남은 시간에 비례한 보너스 골드 · 2초 쿨다운 · 최종전(40웨이브) 진입 후 숨김">
+              다음 웨이브 호출 <span id="next-wave-bonus" class="nw-bonus"></span> <kbd>N</kbd>
+            </button>
+          </div>
+        </div>
+        <div id="hud-missions" class="panel mission-active hidden" data-tip="교전 중인 미션 보스&#10;단계별 남은 도주 시간 — 시간 안에 처치하지 못하면 도주">
+          <span class="label">미션 교전 <b id="hud-missions-count">0</b></span>
+          <div class="mc-list" id="hud-missions-list"></div>
+        </div>
+        <div class="panel right-panel">
+          <div class="playtime" data-tip="실제 플레이 시간&#10;배속과 무관한 실제 경과 시간 · 일시정지 중 정지">⏱ <span id="hud-playtime">00:00</span></div>
+          <div class="gold">◆ <span id="hud-gold">0</span></div>
+          <button id="btn-dev-gold" class="btn small hidden" aria-label="무한 골드 테스트" aria-pressed="false" data-tip="무한 골드 [DEV 임시]&#10;켜면 골드가 999,999로 유지됩니다 (개발 테스트 전용 · 배포 빌드 숨김)">◆∞</button>
+          <button id="btn-speed" class="btn small" data-tip="배속 전환 [C]&#10;1x ↔ 2x" aria-label="배속">1x</button>
+          <button id="btn-pause" class="btn small" data-tip="일시정지 [P] / [Esc]&#10;패널이 열려 있으면 Esc 는 패널 닫기" aria-label="일시정지">❚❚</button>
+          <button id="btn-audio" class="btn small audio-icon-btn" type="button" aria-expanded="false" aria-label="오디오 설정" data-tip="오디오 설정&#10;배경음 · 효과음 ON/OFF 및 볼륨 조절 · [M] 전체 음소거">
+            <svg class="ic-sound" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path class="ic-wave" d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+              <path class="ic-wave" d="M18.5 5.5a9 9 0 0 1 0 13"></path>
+              <line class="ic-off" x1="22" y1="9" x2="16" y2="15"></line>
+              <line class="ic-off" x1="16" y1="9" x2="22" y2="15"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 좌측: 적 정보 (웨이브가 바뀔 때만 DOM 갱신) -->
+      <aside id="enemy-info" class="panel enemy-info" aria-label="적 정보">
+        <div class="ei-head">
+          <span class="label">적 정보</span>
+          <div class="ei-tabs" role="tablist">
+            <button type="button" class="ei-tab on" role="tab" data-tab="wave" aria-selected="true" data-tip="이번 웨이브 [O]&#10;이번 웨이브에 등장하는 적 편성&#10;O: 이번 웨이브 ↔ 생존 적 전환 (접힌 상태면 펼치며 전환)">이번 웨이브</button>
+            <button type="button" class="ei-tab" role="tab" data-tab="live" aria-selected="false" data-tip="생존 적 [O]&#10;현재 맵에 살아있는 적 (실시간)&#10;이전 웨이브 잔여 · 부활한 적 · 미션 보스 · ★강화 적 포함&#10;O: 이번 웨이브 ↔ 생존 적 전환 (접힌 상태면 펼치며 전환)">생존 적</button>
+          </div>
+          <button type="button" id="ei-toggle" class="ei-toggle" aria-expanded="true" aria-label="적 정보 접기" data-tip="적 정보 접기 [I]">▾</button>
+        </div>
+        <div class="ei-body">
+          <div class="ei-sub" id="ei-sub"></div>
+          <ul class="ei-list" id="ei-list"></ul>
+        </div>
+      </aside>
+
+      <div id="hud-banner" class="banner" aria-live="polite"><div id="banner-title" class="banner-title"></div><div id="banner-roster" class="banner-roster"></div></div>
+      <!-- 1:1 대전 파견 수신 경보 칩 (상단 · 웨이브/준비 배너 위 전용 슬롯 · 1.8초 자동 소멸 · 클릭 통과) -->
+      <div id="duel-alert" class="duel-alert" aria-live="assertive"></div>
+      <!-- 인게임 실시간 무전 (좌측 하단 · 하단 HUD 위 · 3.4초 · 클릭 닫기 · 엔진 비정지) — 초상화 슬롯은 story.ts RADIO_PORTRAITS 로 이미지 교체 가능 -->
+      <div id="radio-comms" class="radio-comms" role="status" aria-live="polite">
+        <div class="rc-portrait" id="rc-portrait"><span class="rc-emblem" id="rc-emblem">HQ</span></div>
+        <div class="rc-body">
+          <div class="rc-head"><span class="rc-dot" aria-hidden="true"></span><span class="rc-callsign" id="rc-callsign"></span><span id="rc-ch" class="rc-ch"></span></div>
+          <div class="rc-text" id="rc-text"></div>
+          <div class="rc-reply" id="rc-reply" hidden></div>
+        </div>
+      </div>
+      <div id="hud-prep" class="prep-banner hidden" aria-live="polite"><div id="prep-title" class="prep-title hidden"></div><div id="prep-hint" class="prep-hint hidden"></div></div>
+
+      <div class="hud-bottom">
+        <!-- 하단 위: 벙커 체력바 + 액티브 스킬 -->
+        <div class="hud-status">
+          <div class="panel hp-panel">
+            <div class="hp-head">
+              <span class="label">BUNKER</span>
+              <span id="hud-commander" class="commander-tag" tabindex="0"></span>
+              <span id="hud-debuffs" class="debuffs" aria-label="벙커 디버프"></span>
+              <span class="hp-text" id="hud-hp-text">0 / 0</span>
+            </div>
+            <div class="hp-bar">
+              <div class="hp-fill" id="hud-hp-fill"></div>
+              <div class="shield-fill" id="hud-shield-fill"></div>
+            </div>
+          </div>
+          <div id="hud-aurora" class="panel aurora-panel hidden" data-tip="오로라 버프&#10;벙커(+내부 병사)에 현재 적용 중인 스택 · 대상당 최대 5스택&#10;오로라 지원병마다 소환 즉시 + 생존 중 8초마다 랜덤 1스택 (스택당 24초, 지원병당 최대 5)&#10;오라 반경 40 안의 외부 병사와, 오라가 닿는 벙커에만 적용 (지원병이 전선 쪽이면 벙커에 닿지 않음)&#10;흐린 '벙커 범위 밖' = 지원병은 있지만 벙커가 오라 밖">
+            <span class="label">오로라</span>
+            <span id="aurora-chips" class="aurora-chips"></span>
+            <span id="aurora-total" class="aurora-total">(0/5)</span>
+          </div>
+          <div class="skill-slot">
+            <!-- 배치된 영웅 초상화 카드 (스킬 버튼 바로 위 · 플로우 밖 절대 배치 → 하단 HUD 높이 불변) — 이미지 미배치 시 영웅 고유색 ★ 엠블럼 -->
+            <button type="button" id="hud-hero" class="panel hero-badge hidden" aria-label="배치된 영웅">
+              <span class="hb-portrait" id="hb-portrait"><span class="hb-emblem" id="hb-emblem">★</span></span>
+              <span class="hb-info">
+                <span class="hb-head"><b id="hb-name"></b><span class="hb-lv" id="hb-lv">Lv.1</span></span>
+                <span class="hb-skill" id="hb-skill"></span>
+              </span>
+              <span class="hb-cd" id="hb-cd"></span>
+            </button>
+            <button id="btn-skill" class="panel skill">
+              <span class="skill-name" id="skill-name">-</span>
+              <span class="skill-state" id="skill-state">-</span>
+              <kbd>Space</kbd>
+              <span class="skill-cd" id="skill-cd"></span>
+            </button>
+          </div>
+        </div>
+        <!-- 하단 아래 (2줄 그리드): 강화 · 병력 · 소켓 · 미션 보스 -->
+        <div class="hud-actions">
+          <div class="group">
+            <div class="group-label">강화 <kbd>Q</kbd>–<kbd>R</kbd> · <kbd>A</kbd>–<kbd>F</kbd></div>
+            <div class="grid grid-upgrades" id="grp-upgrades"></div>
+          </div>
+          <div class="group">
+            <div class="group-label">병력 <span id="hud-troops">0/0</span></div>
+            <div class="grid grid-soldiers" id="grp-soldiers"></div>
+          </div>
+          <div class="group lock-host" id="grp-socket-group" data-lock="🔒 1–4 = 파견">
+            <div class="group-label send-lock">구조물 소켓 <kbd>1</kbd>–<kbd>4</kbd> <span class="dim-note">패널</span></div>
+            <div class="grid grid-sockets send-lock" id="grp-sockets"></div>
+          </div>
+          <div class="group lock-host" id="grp-mission-group" data-lock="🔒 ← → = 파견 페이지">
+            <div class="group-label send-lock">미션 보스 <span class="dim-note"><kbd>←</kbd><kbd>→</kbd> · <kbd>⇧</kbd><kbd>1</kbd>–<kbd>0</kbd> 단계 선택</span></div>
+            <div class="mission-panel" id="mission-panel">
+              <div class="mp-stages send-lock" id="mission-stages"></div>
+              <div class="mp-stats" id="mission-stats">
+                <span class="mp-head" id="ms-stage">1단계</span>
+                <span>HP <b id="ms-hp">-</b></span>
+                <span>DEF <b id="ms-def">-</b></span>
+                <span>ATK <b id="ms-atk">-</b></span>
+                <span>ASPD <b id="ms-aspd">-</b></span>
+                <span>RNG <b id="ms-rng">-</b></span>
+              </div>
+              <div class="mp-actions">
+                <button id="btn-mission" class="mp-call" data-tip="선택 단계 호출 [L-Ctrl]&#10;왼쪽 Ctrl 을 단독으로 눌렀다 뗄 때 호출 · Ctrl+조합키는 무시">
+                  <span id="mission-sub">--</span>
+                  <span class="mp-reward" id="mission-reward"></span>
+                  <kbd>L-Ctrl</kbd>
+                </button>
+                <button id="btn-mission-auto" class="mp-auto" aria-pressed="false">자동 <kbd>V</kbd></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 소켓 패널 (1–4): 빈 소켓 = 설치 Q W E R / 설치됨 = 강화 Q · 철거 R. 같은 숫자키 = 닫기, 다른 숫자키·Z·X = 즉시 전환 -->
+      <div id="socket-picker" class="picker hidden">
+        <div class="picker-head">
+          <span>소켓 <b id="picker-socket">1</b> <span id="picker-title">구조물 설치</span></span>
+          <button id="picker-close" class="btn small" aria-label="닫기" data-tip="닫기 [Esc] / 같은 숫자키">✕</button>
+        </div>
+        <div class="picker-options" id="picker-options"></div>
+        <div class="picker-options hidden" id="picker-manage"></div>
+        <div class="picker-foot" id="picker-foot"><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> 개틀링 · 박격포 · EMP · 채굴기 설치 · <kbd>1</kbd>–<kbd>4</kbd> 소켓 전환</div>
+      </div>
+
+      <!-- 내부 병사 편성(Z): 고용 Q W E · 해제 A S D F(훈련병 F, 환급 0) · 병종별 공격 우선순위 칩 -->
+      <div id="soldier-picker" class="picker hidden">
+        <div class="picker-head">
+          <span>내부 병사 편성 <b id="sp-count">0/0</b></span>
+          <button id="soldier-picker-close" class="btn small" aria-label="닫기" data-tip="닫기 [Esc] / [Z]">✕</button>
+        </div>
+        <div class="picker-options" id="soldier-picker-options"></div>
+        <div class="picker-foot"><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd> 고용 · <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> 해제 (지불액 50% 환급, 훈련병 ◆0) · <kbd>R</kbd> 영웅 배치/강화 (훈련병 0 · 정규 4명 · 투자 ◆300) · <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd>+<kbd>1</kbd>~<kbd>4</kbd> 타겟팅 전환 (누른 채 숫자 · 고용/강화는 키를 뗄 때) · 우선순위 칩 클릭으로 즉시 전환 · 조건 적이 없으면 가장 가까운 적</div>
+      </div>
+
+      <!-- 영웅 선택 (내부 병사 패널 R): 4명 단위 페이지 · 현재 페이지 Q W E R · ★ 즐겨찾기 1페이지 우선 · 1명 한정 · 교체 불가 -->
+      <div id="hero-picker" class="picker hidden">
+        <div class="picker-head">
+          <span>영웅 배치 <b>1명 한정 · 교체 불가</b></span>
+          <span class="hp-nav">
+            <span id="hero-fav-count" class="hp-fav" data-tip="영웅 즐겨찾기&#10;최대 4명 · 1페이지 우선 배치 · 브라우저에 저장">★ 0/4</span>
+            <button id="hero-page-prev" class="btn small hp-page" type="button" aria-label="이전 페이지" data-tip="이전 페이지 [←] / 휠 위">‹</button>
+            <span id="hero-page-label" class="hp-label">1 / 1</span>
+            <button id="hero-page-next" class="btn small hp-page" type="button" aria-label="다음 페이지" data-tip="다음 페이지 [→] / 휠 아래">›</button>
+          </span>
+          <button id="hero-picker-close" class="btn small" aria-label="닫기" data-tip="닫기 [Esc]">✕</button>
+        </div>
+        <div class="picker-options hero-grid" id="hero-picker-options"></div>
+        <div class="picker-foot"><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> 배치 · <kbd>←</kbd><kbd>→</kbd> / 휠 페이지 이동 · ★ 즐겨찾기 <kbd>Shift</kbd>+<kbd>Q</kbd>~<kbd>R</kbd> (최대 4명, 1페이지 우선) · 전용 슬롯 · 배치 후 해제·교체 불가 · <kbd>Esc</kbd> 닫기</div>
+      </div>
+
+      <!-- 1:1 대전 우측 도크 (대전 전용): 상대 카드 · 내 수입 · 적 파견 토글. 전장 논리 영역(Renderer 우측 인셋)·하단 HUD 와 겹치지 않음 -->
+      <aside id="duel-dock" class="duel-dock hidden" aria-label="1:1 대전">
+        <div class="panel dd-card" id="dd-opp">
+          <div class="dd-head">
+            <span class="label">상대</span>
+            <span id="dd-opp-label" class="dd-opp-label">AI</span>
+            <span id="dd-opp-conn" class="dd-opp-conn hidden">● 연결됨</span>
+          </div>
+          <div class="dd-hp" data-tip="상대 벙커 HP&#10;0 이 되면 즉시 승리 · 내 벙커가 먼저 0 이면 패배">
+            <div class="dd-hp-bar"><div class="dd-hp-fill" id="dd-opp-hp-fill"></div></div>
+            <span class="dd-hp-text" id="dd-opp-hp">0 / 0</span>
+            <span class="dd-hp-dmg" id="dd-opp-dmg" aria-hidden="true"></span>
+          </div>
+          <dl class="dd-stats">
+            <dt>웨이브</dt><dd id="dd-opp-wave">0</dd>
+            <dt>병력</dt><dd id="dd-opp-troops" data-tip="상대 병력&#10;내부 병사 · 외부 병사 · 영웅 레벨 (미배치 = -)">-</dd>
+            <dt>수입</dt><dd id="dd-opp-income" class="dd-gold">+◆0</dd>
+            <dt>방어</dt><dd id="dd-build-def" class="dd-build" aria-label="상대 방어 빌드 · 소켓 · 영웅">배치 대기 중</dd>
+            <dt>전선</dt><dd id="dd-build-front" class="dd-build" aria-label="상대 방어 빌드 · 외부 병종">-</dd>
+          </dl>
+        </div>
+        <div class="panel dd-card dd-eco" id="dd-eco">
+          <div class="dd-head">
+            <span class="label">내 수입</span>
+            <span id="dd-income" class="dd-gold dd-income">+◆18 / 10s</span>
+          </div>
+          <div class="dd-timer"><div class="dd-timer-fill" id="dd-income-fill"></div></div>
+          <div id="dd-toast" class="dd-toast" aria-live="polite"></div>
+        </div>
+        <button type="button" id="btn-send-toggle" class="panel dd-send-btn" aria-pressed="false">적 파견 <kbd>⇧F</kbd></button>
+        <div class="panel dd-card dd-field" id="dd-field">
+          <div class="dd-head" data-tip="상대 생존 적&#10;상대 전장에 지금 살아 있는 적 (상태 보고 0.25초 주기)&#10;⚔ = 내가 보낸 적 중 아직 살아 있는 수 · ★ = 강화 적">
+            <span class="label">상대 생존 적</span>
+            <span class="dd-field-sum"><b id="dd-field-total">0기</b><b id="dd-field-sent" class="dd-sent-badge" hidden>⚔ 0</b></span>
+          </div>
+          <div id="dd-field-empty" class="dd-field-empty">생존 적 없음</div>
+          <ul id="dd-field-list" class="dd-field-list"></ul>
+        </div>
+      </aside>
+
+      <!-- 적 파견(Shift+F, 대전 전용): 4장 단위 페이지 · 현재 페이지 1~4 파견 · 패널 유지 -->
+      <div id="send-picker" class="picker hidden">
+        <div class="picker-head">
+          <span class="sd-mode" id="send-mode-badge"><b>⚔ 파견 모드</b><span class="sd-mode-keys"><kbd>1~4</kbd> 파견 · <kbd>5/6</kbd> 2P 직통 · <kbd>Tab/←→</kbd> 페이지 · <kbd>Esc</kbd> 닫기</span></span>
+          <span class="hp-nav">
+            <span id="send-income" class="sd-income" data-tip="현재 수입&#10;10초 수입 기본 ◆18 + 파견 누적 (파견마다 고정 증가)&#10;일반 웨이브 처치 골드 50% · 파견 적 ◆0">+◆18/10s</span>
+            <button id="send-page-prev" class="btn small hp-page" type="button" aria-label="이전 페이지" data-tip="이전 페이지 [←] / [Tab] / 휠 위">‹</button>
+            <span id="send-page-label" class="hp-label">1 / 2</span>
+            <button id="send-page-next" class="btn small hp-page" type="button" aria-label="다음 페이지" data-tip="다음 페이지 [→] / [Tab] / 휠 아래">›</button>
+          </span>
+          <button id="send-picker-close" class="btn small" aria-label="닫기" data-tip="닫기 [Esc] / [Shift+F]">✕</button>
+        </div>
+        <div class="picker-options send-grid" id="send-picker-options"></div>
+        <div class="picker-foot"><kbd>1</kbd>–<kbd>4</kbd> 파견 (패널 유지) · <kbd>5</kbd>/<kbd>6</kbd> 2P 직통 (어느 페이지에서나) · <kbd>Tab</kbd> / <kbd>←</kbd><kbd>→</kbd> / 휠 페이지 이동 · 10웨이브 시작 · 초기 ◆650 · 10초 수입 기본 ◆18 · 26W 서든데스 · 해금 제한 없음 · 비용 10W 기본가 +8%/웨이브 · 수입 고정 (10초 수입 기본 ◆18 + 파견 누적) · 일반 웨이브 처치 골드 50% · 파견 적: 상대 웨이브 스케일링 × HP +3%·ATK +2%/웨이브 · 처치 골드 ◆0 · 시체 없음 · <kbd>Esc</kbd> / <kbd>⇧F</kbd> 닫기</div>
+      </div>
+
+      <!-- 외부 병사 편성(X): 돌격병 · 방패병 · 오로라 지원병 소환 Q W E -->
+      <div id="outer-picker" class="picker hidden">
+        <div class="picker-head">
+          <span>외부 병사 편성 <b id="op-count">0</b></span>
+          <button id="outer-picker-close" class="btn small" aria-label="닫기" data-tip="닫기 [Esc] / [X]">✕</button>
+        </div>
+        <div class="picker-options" id="outer-picker-options"></div>
+        <div class="picker-foot"><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> 소환 · 비용 = 기본 비용(◆35 + 생존 1명당 ◆2, 최대 ◆95) × 병종 배율 · 오로라: 소환 즉시 + 8초마다 랜덤 1스택, 최대 5스택(초과 시 오래된 스택 교체)</div>
+      </div>
+    </div>
+
+    <!-- 오디오 설정 팝오버 (타이틀·인게임 공용): 배경음 · 효과음 ON/OFF + 볼륨 0~100% (localStorage 영구 저장) -->
+    <div id="audio-popover" class="panel audio-popover hidden" role="dialog" aria-label="오디오 설정">
+      <div class="ap-head">
+        <span class="ap-title">오디오 설정</span>
+        <button type="button" id="audio-pop-close" class="btn small ap-close" aria-label="닫기" data-tip="닫기 [Esc]">✕</button>
+      </div>
+      <div class="ap-grid">
+        <button type="button" id="btn-bgm-toggle" class="btn small ap-toggle on" aria-pressed="true">배경음</button>
+        <input id="rng-bgm" class="ap-range" type="range" min="0" max="100" step="1" value="100" aria-label="배경음 볼륨" />
+        <span id="val-bgm" class="ap-val">100%</span>
+        <button type="button" id="btn-sfx-toggle" class="btn small ap-toggle on" aria-pressed="true">효과음</button>
+        <input id="rng-sfx" class="ap-range" type="range" min="0" max="100" step="1" value="100" aria-label="효과음 볼륨" />
+        <span id="val-sfx" class="ap-val">100%</span>
+      </div>
+    </div>
+
+    <div id="screen-intro" class="screen intro-screen hidden" aria-label="타이틀 인트로">
+      <div class="intro-bg" id="intro-bg" aria-hidden="true"></div>
+      <div class="intro-scrim" aria-hidden="true"></div>
+      <div class="intro-content" id="intro-content">
+        <div class="intro-logo-wrap" id="intro-logo-wrap">
+          <h1 class="intro-fallback-title">AEGIS-09</h1>
+        </div>
+        <p class="intro-slogan" id="intro-slogan"></p>
+        <button type="button" id="btn-intro-start" class="btn primary intro-start">작전 개시 <kbd>Enter</kbd></button>
+      </div>
+    </div>
+
+    <div id="screen-start" class="screen">
+      <div class="card wide start-card">
+        <div class="start-corner">
+          <button type="button" id="btn-start-audio" class="btn audio-btn" aria-expanded="false" data-tip="오디오 설정&#10;배경음 · 효과음 ON/OFF 및 볼륨 조절">♪ 설정</button>
+          <button type="button" id="btn-briefing" class="btn briefing-btn" data-tip="작전 개요&#10;2089 SWARM 침공 · AEGIS-09 최종 임무 · 4대 군종 투입">작전 개요</button>
+          <button type="button" id="btn-guide" class="btn guide-btn" data-tip="퀵 가이드&#10;방어 구축 · 성장 &amp; 영웅 · 1:1 대전 핵심을 3장 카드로 요약">가이드 <kbd>?</kbd></button>
+        </div>
+        <h1>BUNKER DEFENSE</h1>
+        <p class="story-slogan" id="story-slogan"></p>
+        <div class="mode-tabs" role="tablist" aria-label="게임 모드">
+          <button type="button" class="mode-tab on" role="tab" data-mode="single" aria-selected="true" data-tip="싱글 40W&#10;40웨이브 · 최종 보스 처치 = 승리 · 랭킹 등록">싱글 40W</button>
+          <button type="button" class="mode-tab" role="tab" data-mode="duel" aria-selected="false" data-tip="1:1 AI 대전&#10;같은 시드의 웨이브를 AI 와 동시에 방어 · 10초 수입 · 적 파견으로 압박&#10;10초 배치 준비(초기 ◆650) 후 10웨이브 시작 · 26웨이브부터 서든데스 · 1.2배속 고정&#10;먼저 벙커가 무너지면 패배 (랭킹 미등록)">1:1 AI 대전</button>
+          <button type="button" class="mode-tab" role="tab" data-mode="online" aria-selected="false" data-tip="1:1 온라인&#10;방 코드 · 초대 링크로 친구와 실시간 대전&#10;AI 대전과 같은 규칙 (10초 배치 준비 · 10웨이브 시작 · ◆650 · 1.2배속 고정)&#10;일시정지 불가 · Esc 메뉴에서 항복 · 랭킹 미등록">1:1 온라인</button>
+        </div>
+        <p class="tagline" id="start-tagline">40웨이브, 15분. 병과를 고르고 벙커를 끝까지 지켜라.</p>
+        <div id="duel-options" class="duel-options hidden">
+          <div class="do-row">
+            <span class="do-label">AI 난이도</span>
+            <div class="do-seg" id="duel-difficulty" role="radiogroup" aria-label="AI 난이도"></div>
+          </div>
+          <div class="do-row">
+            <span class="do-label">상대 지휘관</span>
+            <div class="do-seg" id="duel-opponent" role="radiogroup" aria-label="상대 지휘관"></div>
+          </div>
+        </div>
+        <div id="online-panel" class="online-panel hidden">
+          <div id="ol-entry" class="ol-entry">
+            <div class="ol-row">
+              <label class="do-label" for="ol-name">닉네임</label>
+              <input id="ol-name" class="ol-input" type="text" maxlength="12" placeholder="지휘관" autocomplete="off" spellcheck="false" aria-label="닉네임" />
+              <button type="button" id="ol-create" class="btn primary" data-tip="방 만들기&#10;새 4자리 방 코드를 만들고 대기실에 입장합니다&#10;코드나 초대 링크를 상대에게 보내세요">방 만들기</button>
+            </div>
+            <div class="ol-row">
+              <label class="do-label" for="ol-code">방 코드</label>
+              <input id="ol-code" class="ol-input ol-code-input" type="text" maxlength="8" placeholder="ABCD" autocomplete="off" spellcheck="false" aria-label="방 코드" />
+              <button type="button" id="ol-join" class="btn" data-tip="입장 [Enter]&#10;받은 4자리 방 코드로 입장합니다 (영문·숫자, 0 O 1 I L 제외)">입장 <kbd>Enter</kbd></button>
+            </div>
+            <div id="ol-msg" class="ol-msg" aria-live="polite"></div>
+            <div class="ol-solo" id="ol-solo">
+              <span class="ol-solo-text">상대가 없다면 1:1 AI 대전으로 바로 연습하거나, 초대 링크를 새 탭으로 열어 테스트할 수 있습니다.</span>
+              <button type="button" id="ol-entry-ai" class="btn small ol-solo-btn" data-tip="1:1 AI 대전으로 전환&#10;같은 규칙(10초 배치 준비 · 10W 시작 · ◆650 · 1.2배속)으로 AI 와 바로 대전합니다&#10;난이도 · 상대 병과는 AI 대전 탭에서 선택">1:1 AI 대전으로 전환</button>
+            </div>
+          </div>
+          <div id="ol-room" class="ol-room hidden">
+            <div class="ol-code-row">
+              <span class="do-label">방 코드</span>
+              <b id="ol-room-code" class="ol-room-code">----</b>
+              <button type="button" id="ol-copy-code" class="btn small" data-tip="코드 복사&#10;방 코드 4자리를 클립보드에 복사합니다">코드 복사</button>
+              <button type="button" id="ol-copy-link" class="btn small" data-tip="초대 링크 복사&#10;링크를 연 상대는 이 방에 바로 입장합니다">초대 링크 복사</button>
+              <span id="ol-copied" class="ol-copied" aria-live="polite"></span>
+              <span id="ol-net" class="ol-net" data-tip="실시간 연결 방식&#10;Supabase Realtime (Broadcast · Presence) 또는 로컬 2탭(BroadcastChannel) 루프백"></span>
+            </div>
+            <div class="ol-slots">
+              <div class="ol-slot me" id="ol-slot-me">
+                <span class="ol-role" id="ol-me-role">방장</span>
+                <b class="ol-name" id="ol-me-name">-</b>
+                <span class="ol-branch" id="ol-me-branch">-</span>
+                <span class="ol-ready" id="ol-me-ready">대기</span>
+              </div>
+              <span class="ol-vs">VS</span>
+              <div class="ol-slot opp empty" id="ol-slot-opp">
+                <span class="ol-role" id="ol-opp-role">상대</span>
+                <b class="ol-name" id="ol-opp-name">대기 중…</b>
+                <span class="ol-branch" id="ol-opp-branch"></span>
+                <span class="ol-ready" id="ol-opp-ready"></span>
+              </div>
+            </div>
+            <div id="ol-room-msg" class="ol-msg" aria-live="polite"></div>
+            <div id="ol-wait-ai" class="ol-wait-ai hidden">
+              <button type="button" id="ol-room-ai" class="btn small ol-solo-btn" data-tip="기다리는 대신 AI 대전&#10;이 방을 닫고(채널 · 초대 링크 정리) 1:1 AI 대전 탭으로 이동합니다&#10;상대가 입장하면 이 버튼은 사라집니다">기다리는 대신 AI 대전 →</button>
+            </div>
+            <div class="ol-room-actions">
+              <button type="button" id="ol-leave" class="btn" data-tip="방 나가기&#10;채널 연결을 정리하고 온라인 입장 화면으로 돌아갑니다">방 나가기</button>
+              <button type="button" id="ol-ready" class="btn primary" data-tip="준비 [Enter]&#10;양쪽 모두 준비 완료면 3·2·1 카운트다운 후 동시에 시작합니다&#10;아래 병과 카드로 지휘관 변경 (상대 화면에 실시간 반영)">준비 완료 <kbd>Enter</kbd></button>
+            </div>
+          </div>
+          <div id="ol-countdown" class="ol-countdown hidden" aria-live="assertive"></div>
+        </div>
+        <div class="commanders" id="commander-list"></div>
+        <ul class="keys">
+          <li><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> · <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> 강화</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 소켓 패널 · <kbd>Z</kbd> 내부 병사 · <kbd>X</kbd> 외부 병사 (서로 즉시 전환)</li>
+          <li>패널 열림 시 <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> · <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> = 패널 동작 (설치·강화·철거 / 고용·해제 / 소환)</li>
+          <li><kbd>Space</kbd> 액티브 스킬</li>
+          <li><kbd>L-Ctrl</kbd> 미션 보스 (단독 입력) · <kbd>←</kbd><kbd>→</kbd> 단계 · <kbd>V</kbd> 자동</li>
+          <li><kbd>N</kbd> 다음 웨이브 조기 호출 (보너스 골드)</li>
+          <li><kbd>Shift</kbd>+<kbd>F</kbd> 적 파견 패널 (1:1 대전) · <kbd>1</kbd>–<kbd>4</kbd> 파견 · <kbd>←</kbd><kbd>→</kbd> 페이지</li>
+          <li><kbd>C</kbd> 배속 · <kbd>P</kbd>/<kbd>Esc</kbd> 일시정지 (패널 열림 시 <kbd>Esc</kbd> = 닫기)</li>
+          <li><kbd>M</kbd> 소리 · <kbd>F3</kbd> 성능</li>
+        </ul>
+        <button id="btn-start" class="btn primary">시작 <kbd>Enter</kbd></button>
+      </div>
+      <section id="rank-start" class="card rank-card" aria-label="랭킹"></section>
+    </div>
+
+    <div id="screen-pause" class="screen dim-bg hidden">
+      <div class="card">
+        <h2>일시정지</h2>
+        <div class="pause-actions">
+          <button id="btn-resume" class="btn primary">계속 <kbd>P</kbd></button>
+          <button id="btn-pause-menu" class="btn pause-exit" type="button" data-tip="초기화면으로&#10;현재 게임을 종료하고 병과 선택 화면으로 돌아갑니다 (진행 상황은 저장되지 않음)">초기화면으로</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 온라인 1:1 메뉴 (Esc): 일시정지하지 않는 오버레이 — 게임은 계속 진행 -->
+    <div id="screen-surrender" class="screen dim-bg surrender-menu hidden">
+      <div class="card">
+        <h2>메뉴</h2>
+        <p class="sr-note">온라인 1:1 대전에서는 게임이 멈추지 않습니다</p>
+        <div class="pause-actions">
+          <button id="btn-sr-resume" class="btn primary" type="button">계속하기 <kbd>Esc</kbd></button>
+          <button id="btn-sr-surrender" class="btn pause-exit" type="button" data-tip="항복하기&#10;즉시 패배로 처리되고 상대가 승리합니다 (상대 항복)">항복하기</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="screen-end" class="screen hidden">
+      <div class="card">
+        <h1 id="end-title">벙커 함락</h1>
+        <div id="end-reason" class="end-reason hidden"></div>
+        <section id="end-epilogue" class="end-epilogue hidden" aria-label="작전 보고서">
+          <h3 id="end-epi-title" class="epi-title"></h3>
+          <p id="end-epi-1" class="epi-line"></p>
+          <p id="end-epi-2" class="epi-line"></p>
+          <p id="end-epi-3" class="epi-line epi-record" hidden></p>
+        </section>
+        <dl class="results hidden" id="end-duel">
+          <dt>상대</dt><dd id="end-duel-opp"></dd>
+          <dt>생존 시간</dt><dd id="end-duel-time"></dd>
+          <dt>도달 웨이브</dt><dd id="end-duel-wave"></dd>
+          <dt>총 파견</dt><dd id="end-duel-sends"></dd>
+          <dt>최종 수입</dt><dd id="end-duel-income"></dd>
+          <dt>상대 잔여 HP</dt><dd id="end-duel-opphp"></dd>
+        </dl>
+        <dl class="results" id="end-single">
+          <dt>병과</dt><dd id="end-commander"></dd>
+          <dt>도달 웨이브</dt><dd id="end-wave"></dd>
+          <dt>보스 처치</dt><dd id="end-bosses"></dd>
+          <dt>미션 클리어</dt><dd id="end-mission"></dd>
+          <dt>적 처치</dt><dd id="end-kills"></dd>
+          <dt id="end-time-label">게임 시간</dt><dd id="end-time"></dd>
+          <dt>실제 플레이 시간</dt><dd id="end-realtime"></dd>
+        </dl>
+        <div class="rank-submit">
+          <input id="rank-nick" type="text" placeholder="닉네임 (공백 제외 1~12자)" autocomplete="off" spellcheck="false" aria-label="닉네임" />
+          <button id="btn-rank-submit" class="btn primary" type="button">랭킹 등록</button>
+        </div>
+        <div id="rank-status" class="rank-status" aria-live="polite"></div>
+        <div id="end-rematch" class="end-rematch hidden" aria-live="polite"></div>
+        <div class="end-actions">
+          <button id="btn-menu" class="btn">병과 선택</button>
+          <button id="btn-restart" class="btn">다시 시작 <kbd>Enter</kbd></button>
+        </div>
+      </div>
+      <section id="rank-end" class="card rank-card" aria-label="랭킹"></section>
+    </div>
+
+    <!-- 첫 방문 퀵 가이드 (3카드 · 스크롤 없음) — localStorage bd_guide_seen_v1 없을 때 시작 화면에서 1회 자동 · 가이드 [?] 로 재열람 -->
+    <div id="screen-guide" class="screen dim-bg guide-screen hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+      <div class="card guide-card">
+        <h2 id="guide-title">퀵 가이드</h2>
+        <div class="guide-cards">
+          <section class="guide-col">
+            <h3><span class="gc-num">1</span>방어 구축</h3>
+            <ul>
+              <li><kbd>Z</kbd> 내부 병사 (소총수·저격수·유탄수)</li>
+              <li><kbd>X</kbd> 외부 병사 (돌격·방패·오로라·화염)</li>
+              <li><kbd>1</kbd>–<kbd>4</kbd> 소켓: 개틀링·박격포·EMP·채굴기</li>
+              <li><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> · <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> 벙커 강화 8종</li>
+            </ul>
+          </section>
+          <section class="guide-col">
+            <h3><span class="gc-num">2</span>성장 &amp; 영웅</h3>
+            <ul>
+              <li><kbd>Z</kbd> → <kbd>R</kbd> 영웅 배치 · 강화 (해금 후)</li>
+              <li><kbd>L-Ctrl</kbd> 미션 보스 호출 (<kbd>←</kbd><kbd>→</kbd> 단계) · 처치 시 보너스 골드</li>
+              <li><kbd>Space</kbd> 병과 액티브 스킬</li>
+              <li><kbd>P</kbd> 일시정지 (싱글·AI) · <kbd>C</kbd> 배속 · <kbd>N</kbd> 조기 호출 (싱글)</li>
+            </ul>
+          </section>
+          <section class="guide-col duel">
+            <h3><span class="gc-num">3</span>1:1 대전 핵심</h3>
+            <ul>
+              <li>10W 시작 전 <b>10초 배치 준비</b> (초기 ◆650)</li>
+              <li><kbd>Shift</kbd>+<kbd>F</kbd> 적 파견 · <kbd>1</kbd>–<kbd>4</kbd> 파견 · <kbd>←</kbd><kbd>→</kbd> 페이지</li>
+              <li><kbd>5</kbd>/<kbd>6</kbd> 2P 직통 · <kbd>Tab</kbd> 페이지 전환</li>
+              <li>파견마다 내 10초 수입 영구 증가</li>
+              <li>상대는 파견 적 처치 골드 ◆0</li>
+            </ul>
+          </section>
+        </div>
+        <button type="button" id="btn-guide-ok" class="btn primary">확인 (다시 보지 않기) <kbd>Enter</kbd></button>
+      </div>
+    </div>
+
+    <!-- 작전 개요 (기밀 작전 문서 3단락 · 스크롤 없음) — 시작 화면 [작전 개요] 버튼으로만 열림 (자동 모달은 퀵 가이드 1개) · Esc·Enter·배경 클릭 닫힘 -->
+    <div id="screen-briefing" class="screen dim-bg briefing-screen hidden" role="dialog" aria-modal="true" aria-labelledby="briefing-title">
+      <div class="card briefing-card">
+        <div class="bf-stamp" id="bf-code"></div>
+        <h2 id="briefing-title">작전 개요</h2>
+        <div class="bf-sections" id="bf-sections"></div>
+        <p class="bf-duel" id="bf-duel"></p>
+        <button type="button" id="btn-briefing-ok" class="btn primary">확인 <kbd>Enter</kbd></button>
+      </div>
+    </div>
+
+    <!-- 좁은 화면 안내: 너비 960px 미만 · 높이 560px 미만이면 CSS 미디어 쿼리만으로 상단 1줄 표시 (게임 비차단 · 닫기 = 이번 방문 동안 숨김) -->
+    <div id="viewport-notice" class="viewport-notice" role="status">
+      <span class="vn-text">데스크톱 1280×720 이상 해상도에 최적화되어 있습니다 · 창을 넓히거나 PC 브라우저로 접속하면 레이아웃이 정상 표시됩니다</span>
+      <button type="button" id="btn-viewport-notice" class="btn small">닫기</button>
+    </div>
+
+    <pre id="debug" class="debug hidden"></pre>
+    </div>
+
+  </body>
+</html>
